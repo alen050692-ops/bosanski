@@ -1,13 +1,15 @@
 // Service Worker: macht die App offline nutzbar.
-// Strategie: online immer die neueste Version laden und im Cache ablegen,
-// offline aus dem Cache bedienen. So kommen Updates ohne Zutun an.
+// Strategie: sofort aus dem Cache starten und im Hintergrund die neueste
+// Version holen. Ein Update ist damit beim übernächsten Öffnen sichtbar,
+// dafür startet die App auch bei schlechtem Netz ohne Wartezeit.
 
-const CACHE = 'bosanski-v1';
+const CACHE = 'bosanski-v2';
 const FILES = [
   './',
   'index.html',
   'styles.css',
   'app.js',
+  'data/cards.js',
   'manifest.webmanifest',
   'icons/icon-180.png',
   'icons/icon-192.png',
@@ -16,7 +18,10 @@ const FILES = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE)
+      .then((cache) => cache.addAll(FILES.map((url) => new Request(url, { cache: 'no-cache' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -34,16 +39,19 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      })
-      .catch(() =>
-        caches.match(request, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html'))
-      )
+    caches.open(CACHE).then(async (cache) => {
+      const cached = await cache.match(request, { ignoreSearch: true });
+      const fresh = fetch(request, { cache: 'no-cache' })
+        .then((response) => {
+          if (response.ok) cache.put(request, response.clone());
+          return response;
+        })
+        .catch(() => cached || cache.match('index.html'));
+      if (cached) {
+        event.waitUntil(fresh);
+        return cached;
+      }
+      return fresh;
+    })
   );
 });
