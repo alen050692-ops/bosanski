@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bosanski</title>
+  <meta name="description" content="Persönliche Lern-App für Bosnisch">
+
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0b2a6f">
+
+  <!-- iPhone: Start im Vollbild vom Home-Bildschirm -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Bosanski">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">Technik-Test</p>
+      <h1>Bosanski</h1>
+      <p class="lead">Das Grundgerüst steht. Hier prüfst du, ob auf deinem iPhone alles funktioniert, bevor wir die Lerninhalte bauen.</p>
+    </header>
+
+    <section class="card">
+      <h2>Aussprache</h2>
+      <p id="phrase" class="phrase" lang="bs">Dobar dan, kako si?</p>
+      <p class="translation">Guten Tag, wie geht es dir?</p>
+      <div class="row">
+        <button id="speak" type="button">Vorlesen</button>
+        <button id="next" type="button" class="secondary">Anderer Satz</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Status</h2>
+      <ul class="checks">
+        <li><span>Als App installiert</span><strong id="check-installed">…</strong></li>
+        <li><span>Offline nutzbar</span><strong id="check-offline">…</strong></li>
+        <li><span>Kroatische Stimme</span><strong id="check-voice">…</strong></li>
+        <li><span>Speicher für Fortschritt</span><strong id="check-storage">…</strong></li>
+      </ul>
+    </section>
+
+    <section class="card" id="install-hint" hidden>
+      <h2>Auf den Home-Bildschirm legen</h2>
+      <p>In Safari unten auf das Teilen-Symbol tippen und <em>Zum Home-Bildschirm</em> wählen. Danach die App über das neue Icon öffnen.</p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
