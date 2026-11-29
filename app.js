@@ -142,13 +142,19 @@ function newCards(list) {
       (S.prio[b.id] ? 1 : 0) - (S.prio[a.id] ? 1 : 0) || a.lvl - b.lvl || hash(a.id) - hash(b.id));
 }
 
-// Wortschatz und Grammatik im Verhältnis 2:1 einführen. Gezählt wird, was
-// schon gelernt ist, damit das Verhältnis auch über kurze Einheiten hinweg stimmt.
+// Wortschatz und Grammatik im Verhältnis 2:1 einführen (Wort, Wort, Lücke, …).
+// Gezählt wird pro Einheit, damit die Einstufung das Verhältnis nicht verzerrt.
 function nextNew(fresh) {
-  const started = allCards().filter((c) => S.cards[c.id]);
-  const cloze = started.filter((c) => c.kind === 'cloze').length;
-  const wantCloze = cloze * 2 < started.length - cloze;
-  return fresh.find((c) => (c.kind === 'cloze') === wantCloze) || fresh[0];
+  const wantCloze = sess.newC * 2 < sess.newV - 1;
+  const card = fresh.find((c) => (c.kind === 'cloze') === wantCloze) || fresh[0];
+  if (card.kind === 'cloze') sess.newC += 1;
+  else sess.newV += 1;
+  return card;
+}
+
+function queueAgain(card, after) {
+  sess.again.push({ card, at: sess.done + after });
+  sess.again.sort((a, b) => a.at - b.at);
 }
 
 // Wie viele neue Karten heute noch eingeführt werden dürfen.
@@ -218,6 +224,9 @@ function startSession(minutes) {
     fresh: 0,
     again: [],        // falsch beantwortete Karten kommen nach ein paar anderen zurück
     seen: new Set(),
+    steps: new Set(),  // neue Wörter, die in dieser Einheit noch einmal aktiv abgefragt werden
+    newV: 0,
+    newC: 0,
     sinceNew: 0,
     card: null,
     mode: null,
@@ -329,13 +338,24 @@ function verdictHtml() {
 
 function rate(grade) {
   const card = sess.card;
-  if (!S.cards[card.id]) {
+  const isNew = !S.cards[card.id];
+  if (isNew) {
     sess.fresh += 1;
     newLeft();          // stellt sicher, dass der Zähler zum heutigen Tag gehört
     S.newToday += 1;
   }
-  S.cards[card.id] = schedule(S.cards[card.id], grade);
-  if (grade === 0) sess.again.push({ card, at: sess.done + 3 });
+
+  // Ein neues Wort kommt ein paar Karten später noch einmal, dann als aktive
+  // Abfrage (Deutsch → Bosnisch) oder Höraufgabe. Diese Zwischenrunde ändert
+  // den Plan nur, wenn sie danebengeht.
+  const step = sess.steps.delete(card.id);
+  if (!step || grade === 0) S.cards[card.id] = schedule(S.cards[card.id], grade);
+
+  if (grade === 0) queueAgain(card, 3);
+  else if (isNew && card.kind === 'vocab' && grade < 3) {
+    sess.steps.add(card.id);
+    queueAgain(card, 4);
+  }
   sess.done += 1;
   touchStreak();
   save();
