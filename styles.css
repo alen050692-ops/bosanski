@@ -213,6 +213,59 @@ mark { background: var(--mark); color: inherit; border-radius: 6px; padding: 0 .
 .grades .g2 { border-bottom: 3px solid var(--good); }
 .grades .g3 { border-bottom: 3px solid var(--accent); }
 
+/* Verbpaare */
+.aspect { margin-top: .5rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.aspect .lbl { margin: .6rem 0 .2rem; font-size: .78rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.aspect .lbl:first-child { margin-top: 0; }
+.aspect .sub { font-size: .95rem; }
+
+.ex { display: flex; align-items: flex-start; gap: .55rem; margin-bottom: .15rem; font-weight: 600; }
+.ex + .sub { margin-left: 2.35rem; }
+
+button.say {
+  flex: none;
+  width: 1.8rem;
+  height: 1.8rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  font-size: .7rem;
+  line-height: 1;
+}
+
+/* Wörterliste */
+.stats.three { grid-template-columns: repeat(3, 1fr); }
+
+.filters { display: flex; gap: .5rem; margin-bottom: .4rem; }
+.filters input { margin: 0; flex: 1; min-width: 0; background: var(--card); }
+.filters select { flex: none; min-height: 48px; background: var(--card); }
+
+.words { list-style: none; margin: .4rem 0 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+.words li { border-top: 1px solid var(--line); }
+.words li:first-child { border-top: 0; }
+.words li[hidden] { display: none; }
+
+.words summary {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .7rem 1rem;
+  list-style: none;
+  cursor: pointer;
+}
+.words summary::-webkit-details-marker { display: none; }
+.words summary span { min-width: 0; }
+.words summary strong, .words summary small { display: block; overflow-wrap: anywhere; }
+.words summary small { color: var(--muted); font-size: .9rem; }
+
+.dot { flex: none; width: .6rem; height: .6rem; border-radius: 50%; background: var(--line); }
+.dot.lernen { background: var(--warn); }
+.dot.sicher { background: var(--good); }
+
+.words .detail { padding: 0 1rem .85rem 2.35rem; }
+.words .detail .sub { font-size: .92rem; margin-bottom: .5rem; }
+.words .meta { font-size: .8rem; color: var(--muted); margin: 0; }
+
 /* Tippen: kleinere Karte, damit Eingabefeld und Tastatur Platz haben */
 .study.compact { min-height: 0; padding-top: .9rem; padding-bottom: .9rem; }
 .study.compact .tag { margin-bottom: .6rem; }

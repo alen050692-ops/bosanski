@@ -58,6 +58,8 @@ VOCAB.forEach(([id, lvl, topic, bs, de, w, wde]) =>
   BASE_CARDS.push({ id, kind: 'vocab', lvl, topic, bs, de, w, wde }));
 CLOZE.forEach(([id, lvl, cas, q, a, base, rule, de]) =>
   BASE_CARDS.push({ id, kind: 'cloze', lvl, topic: 'gram', cas, q, a, base, rule, de, bs: q.replace('___', a) }));
+VERBS.forEach(([id, lvl, ipf, pf, de, e1, e1de, e2, e2de]) =>
+  BASE_CARDS.push({ id, kind: 'verb', lvl, topic: 'verb', ipf, pf, de, e1, e1de, e2, e2de, bs: `${ipf}, ${pf}` }));
 
 function allCards() {
   return BASE_CARDS.concat(
@@ -142,13 +144,14 @@ function newCards(list) {
       (S.prio[b.id] ? 1 : 0) - (S.prio[a.id] ? 1 : 0) || a.lvl - b.lvl || hash(a.id) - hash(b.id));
 }
 
-// Wortschatz und Grammatik im Verhältnis 2:1 einführen (Wort, Wort, Lücke, …).
-// Gezählt wird pro Einheit, damit die Einstufung das Verhältnis nicht verzerrt.
+// Wortschatz und Grammatik (Lückensätze, Verbpaare) im Verhältnis 2:1
+// einführen. Gezählt wird pro Einheit, damit die Einstufung das Verhältnis
+// nicht verzerrt.
 function nextNew(fresh) {
-  const wantCloze = sess.newC * 2 < sess.newV - 1;
-  const card = fresh.find((c) => (c.kind === 'cloze') === wantCloze) || fresh[0];
-  if (card.kind === 'cloze') sess.newC += 1;
-  else sess.newV += 1;
+  const wantGram = sess.newC * 2 < sess.newV - 1;
+  const card = fresh.find((c) => (c.kind !== 'vocab') === wantGram) || fresh[0];
+  if (card.kind === 'vocab') sess.newV += 1;
+  else sess.newC += 1;
   return card;
 }
 
@@ -264,6 +267,7 @@ function pickNext() {
 function modeFor(card) {
   if (card.kind === 'cloze') return 'cloze';
   const st = S.cards[card.id];
+  if (card.kind === 'verb') return !st || st.r === 0 ? 'verbIntro' : 'verb';
   if (!st || st.r === 0) return 'intro';            // neues Wort: erst erkennen
   if (S.audio && croatianVoice() && Math.random() < 0.25) return 'listen';
   return 'active';                                   // dann aktiv abrufen
@@ -280,7 +284,7 @@ function nextCard() {
   sess.verdict = null;
   sess.seen.add(card.id);
   render();
-  if (S.audio && (sess.mode === 'intro' || sess.mode === 'listen')) speak(card.bs);
+  if (S.audio && ['intro', 'listen', 'verbIntro'].includes(sess.mode)) speak(card.bs);
   const input = document.getElementById('answer');
   if (input) input.focus({ preventScroll: true });
 }
@@ -288,13 +292,13 @@ function nextCard() {
 function reveal() {
   sess.revealed = true;
   render();
-  if (S.audio && (sess.mode === 'active' || sess.mode === 'cloze')) speak(sess.card.bs);
+  if (S.audio && ['active', 'cloze', 'verb'].includes(sess.mode)) speak(sess.card.bs);
 }
 
 // --- Getippte Antworten --------------------------------------------------
 
 function typingFor(mode) {
-  return (S.typing !== 'off' && mode === 'cloze') || (S.typing === 'all' && mode === 'active');
+  return (S.typing !== 'off' && (mode === 'cloze' || mode === 'verb')) || (S.typing === 'all' && mode === 'active');
 }
 
 const norm = (s) =>
@@ -316,12 +320,17 @@ function variants(target) {
 }
 
 function check() {
-  const typed = document.getElementById('answer').value;
-  if (typed.trim()) {
-    const target = sess.mode === 'cloze' ? sess.card.a : sess.card.bs;
-    sess.typed = typed.trim();
-    if (variants(target).includes(norm(typed))) sess.verdict = 'ok';
-    else if (variants(target).map(fold).includes(fold(typed))) sess.verdict = 'near';
+  const raw = document.getElementById('answer').value;
+  if (raw.trim()) {
+    const c = sess.card;
+    const targets = sess.mode === 'cloze' ? [c.a]
+      : sess.mode === 'verb' ? [`${c.ipf} ${c.pf}`, `${c.pf} ${c.ipf}`]   // Reihenfolge egal
+      : [c.bs];
+    const typed = raw.replace(/\//g, ' ');
+    const all = targets.flatMap(variants);
+    sess.typed = raw.trim();
+    if (all.includes(norm(typed))) sess.verdict = 'ok';
+    else if (all.map(fold).includes(fold(typed))) sess.verdict = 'near';
     else sess.verdict = 'no';
   }
   reveal();
@@ -352,7 +361,7 @@ function rate(grade) {
   if (!step || grade === 0) S.cards[card.id] = schedule(S.cards[card.id], grade);
 
   if (grade === 0) queueAgain(card, 3);
-  else if (isNew && card.kind === 'vocab' && grade < 3) {
+  else if (isNew && card.kind !== 'cloze' && grade < 3) {
     sess.steps.add(card.id);
     queueAgain(card, 4);
   }
@@ -480,7 +489,31 @@ function clozeHtml(card, filled) {
   return `${esc(before)}${gap}${esc(after)}`;
 }
 
+const sayBtn = (text) =>
+  `<button class="say" data-act="sayText" data-arg="${esc(text)}" aria-label="Anhören">▶</button>`;
+
+function verbHtml(card, mode, revealed) {
+  const ask = mode === 'verbIntro' ? 'Neues Verbpaar – was heißt das?' : 'Wie heißt das Verbpaar?';
+  const pair = `<p class="big" lang="bs">${esc(card.ipf)} / ${esc(card.pf)}</p>`;
+  if (!revealed) {
+    return mode === 'verbIntro'
+      ? `<p class="ask">${ask}</p>${pair}`
+      : `<p class="ask">${ask}</p><p class="big">${esc(card.de)}</p><p class="base">unvollendet / vollendet</p>`;
+  }
+  return `
+    <p class="ask">${ask}</p>${pair}<p class="sub">${esc(card.de)}</p>
+    <div class="aspect">
+      <p class="lbl">Unvollendet · Vorgang, Gewohnheit</p>
+      <p class="ex" lang="bs">${sayBtn(card.e1)}<span>${esc(card.e1)}</span></p>
+      <p class="sub">${esc(card.e1de)}</p>
+      <p class="lbl">Vollendet · abgeschlossen, einmalig</p>
+      <p class="ex" lang="bs">${sayBtn(card.e2)}<span>${esc(card.e2)}</span></p>
+      <p class="sub">${esc(card.e2de)}</p>
+    </div>`;
+}
+
 function promptHtml(card, mode, revealed) {
+  if (card.kind === 'verb') return verbHtml(card, mode, revealed);
   if (mode === 'cloze') {
     return revealed
       ? `<p class="ask">Welche Form passt?</p>
@@ -562,10 +595,11 @@ function viewSession() {
   let actions;
   if (revealed) {
     actions = `${verdictHtml()}<div class="grades">${grades.map((g, i) =>
-      `<button class="g${i}" data-act="rate" data-arg="${i}">${g}<small>${intervalLabel(schedule(st, i).i)}</small></button>`).join('')}</div>`;
+      `<button class="g${i}" data-act="rate" data-arg="${i}">${g}<small>${intervalLabel(
+        sess.steps.has(card.id) && i > 0 ? st.i : schedule(st, i).i)}</small></button>`).join('')}</div>`;
   } else if (typing) {
     actions = `
-      <input id="answer" lang="bs" placeholder="${mode === 'cloze' ? 'Fehlende Form tippen' : 'Auf Bosnisch tippen'}"
+      <input id="answer" lang="bs" placeholder="${{ cloze: 'Fehlende Form tippen', verb: 'unvollendet / vollendet' }[mode] || 'Auf Bosnisch tippen'}"
         autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
       <div class="chars">${['č', 'ć', 'š', 'ž', 'đ'].map((ch) => `<button data-act="char" data-arg="${ch}">${ch}</button>`).join('')}</div>
       <button class="wide" data-act="check">Prüfen</button>`;
@@ -585,7 +619,7 @@ function viewSession() {
     </section>
     ${actions}
     <div class="minor">
-      ${revealed || mode === 'intro' ? '<button class="link" data-act="say">Anhören</button>' : '<span></span>'}
+      ${revealed || mode === 'intro' || mode === 'verbIntro' ? '<button class="link" data-act="say">Anhören</button>' : '<span></span>'}
       ${revealed ? `<button class="link" data-act="flag">${flagged ? 'Als falsch markiert ✓' : 'Stimmt nicht?'}</button>` : ''}
     </div>`;
 }
@@ -690,6 +724,85 @@ function viewAdd() {
     </section>`;
 }
 
+// --- Wörterliste ---------------------------------------------------------
+
+const STATUS = { neu: 'Neu', lernen: 'In Arbeit', sicher: 'Sicher' };
+let wordQuery = '';
+let wordStatus = 'all';
+
+function wordEntries() {
+  const out = [];
+  allCards().forEach((c) => {
+    if (c.kind === 'cloze') return;
+    let e;
+    if (c.kind === 'verb') {
+      e = { word: `${c.ipf} / ${c.pf}`, de: c.de, ex: [[c.e1, c.e1de], [c.e2, c.e2de]] };
+    } else if (c.w) {
+      e = { word: c.w, de: c.wde, ex: [[c.bs, c.de]] };
+    } else {
+      e = { word: c.bs, de: c.de, ex: [] };   // Redewendungen und eigene Karten
+    }
+    const st = S.cards[c.id];
+    e.status = !st ? 'neu' : st.i >= 14 ? 'sicher' : 'lernen';
+    e.topic = TOPICS[c.topic];
+    out.push(e);
+  });
+  return out.sort((a, b) => a.word.localeCompare(b.word, 'hr', { sensitivity: 'base' }));
+}
+
+function viewWords() {
+  const list = wordEntries();
+  const n = (s) => list.filter((e) => e.status === s).length;
+  const items = list.map((e) => `
+    <li data-s="${esc(fold(`${e.word} ${e.de}`))}" data-st="${e.status}">
+      <details>
+        <summary>
+          <i class="dot ${e.status}" aria-label="${STATUS[e.status]}"></i>
+          <span><strong lang="bs">${esc(e.word)}</strong><small>${esc(e.de)}</small></span>
+        </summary>
+        <div class="detail">
+          ${e.ex.length
+            ? e.ex.map(([bs, de]) => `<p class="ex" lang="bs">${sayBtn(bs)}<span>${esc(bs)}</span></p><p class="sub">${esc(de)}</p>`).join('')
+            : `<p class="ex" lang="bs">${sayBtn(e.word)}<span>Anhören</span></p>`}
+          <p class="meta">${esc(e.topic)} · ${STATUS[e.status]}</p>
+        </div>
+      </details>
+    </li>`).join('');
+
+  return `
+    <header>
+      <p class="eyebrow">Nachschlagen</p>
+      <h1>Wörter</h1>
+    </header>
+    <section class="stats three">
+      <div><strong>${n('sicher')}</strong><span>Sicher</span></div>
+      <div><strong>${n('lernen')}</strong><span>In Arbeit</span></div>
+      <div><strong>${n('neu')}</strong><span>Neu</span></div>
+    </section>
+    <div class="filters">
+      <input id="word-search" type="search" value="${esc(wordQuery)}" placeholder="Suchen, Bosnisch oder Deutsch"
+        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <select id="word-status" aria-label="Lernstand">
+        ${[['all', 'Alle'], ['neu', 'Neu'], ['lernen', 'In Arbeit'], ['sicher', 'Sicher']]
+          .map(([v, t]) => `<option value="${v}" ${v === wordStatus ? 'selected' : ''}>${t}</option>`).join('')}
+      </select>
+    </div>
+    <p class="muted" id="word-count"></p>
+    <ul class="words">${items}</ul>`;
+}
+
+// Filtert die fertige Liste direkt, damit das Suchfeld beim Tippen den Fokus behält.
+function applyWordFilter() {
+  const q = fold(wordQuery);
+  let shown = 0;
+  document.querySelectorAll('.words li').forEach((li) => {
+    const visible = (!q || li.dataset.s.includes(q)) && (wordStatus === 'all' || li.dataset.st === wordStatus);
+    li.hidden = !visible;
+    if (visible) shown += 1;
+  });
+  document.getElementById('word-count').textContent = shown === 1 ? '1 Eintrag' : `${shown} Einträge`;
+}
+
 function viewMore() {
   const all = allCards();
   const topics = Object.keys(TOPICS).map((key) => {
@@ -779,6 +892,7 @@ const VIEWS = {
   place: viewPlace,
   placeResult: viewPlaceResult,
   add: viewAdd,
+  words: viewWords,
   more: viewMore,
 };
 
@@ -788,6 +902,7 @@ function render() {
   tabs.hidden = focused;
   tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.arg === view));
   if (view === 'session') tick();
+  if (view === 'words') applyWordFilter();
   window.scrollTo(0, 0);
 }
 
@@ -815,6 +930,7 @@ const ACTIONS = {
   },
   rate: (g) => rate(Number(g)),
   say: () => speak(sess.card.bs),
+  sayText: (text) => speak(text),
   quit: finishSession,
 
   flag() {
@@ -934,6 +1050,16 @@ document.addEventListener('change', (event) => {
   } else if (el.id === 'typing') {
     S.typing = el.value;
     save();
+  } else if (el.id === 'word-status') {
+    wordStatus = el.value;
+    applyWordFilter();
+  }
+});
+
+document.addEventListener('input', (event) => {
+  if (event.target.id === 'word-search') {
+    wordQuery = event.target.value;
+    applyWordFilter();
   }
 });
 
