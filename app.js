@@ -81,6 +81,11 @@ const DEFAULTS = {
   streak: 0,
   lastDay: null,
   audio: true,
+  typing: 'cloze', // Antworten tippen: 'off', 'cloze' (nur Lückensätze) oder 'all' (auch ganze Sätze)
+  newPerDay: 12,  // Tagesgrenze für neue Karten
+  newDay: null,   // Tag, für den newToday und newBonus gelten
+  newToday: 0,
+  newBonus: 0,
 };
 
 function loadState() {
@@ -146,12 +151,24 @@ function nextNew(fresh) {
   return fresh.find((c) => (c.kind === 'cloze') === wantCloze) || fresh[0];
 }
 
+// Wie viele neue Karten heute noch eingeführt werden dürfen.
+function newLeft() {
+  if (S.newDay !== today()) {
+    S.newDay = today();
+    S.newToday = 0;
+    S.newBonus = 0;
+  }
+  return Math.max(0, S.newPerDay + S.newBonus - S.newToday);
+}
+
 function counts() {
   const t = today();
   const list = activeCards();
+  const fresh = list.filter((c) => !S.cards[c.id]).length;
   return {
     due: list.filter((c) => S.cards[c.id] && S.cards[c.id].d <= t).length,
-    fresh: list.filter((c) => !S.cards[c.id]).length,
+    fresh,
+    freshToday: Math.min(fresh, newLeft()),
     learned: list.filter((c) => S.cards[c.id]).length,
     streak: S.lastDay !== null && S.lastDay >= t - 1 ? S.streak : 0,
   };
@@ -219,7 +236,7 @@ function pickNext() {
   const due = list
     .filter((c) => S.cards[c.id] && S.cards[c.id].d <= t)
     .sort((a, b) => S.cards[a.id].d - S.cards[b.id].d || hash(a.id) - hash(b.id));
-  const fresh = newCards(list);
+  const fresh = newLeft() > 0 ? newCards(list) : [];
 
   // Auch bei vielen fälligen Karten kommt regelmäßig etwas Neues dazu.
   if (due.length && !(fresh.length && sess.sinceNew >= 3)) {
@@ -250,9 +267,13 @@ function nextCard() {
   sess.card = card;
   sess.mode = modeFor(card);
   sess.revealed = false;
+  sess.typed = '';
+  sess.verdict = null;
   sess.seen.add(card.id);
   render();
   if (S.audio && (sess.mode === 'intro' || sess.mode === 'listen')) speak(card.bs);
+  const input = document.getElementById('answer');
+  if (input) input.focus({ preventScroll: true });
 }
 
 function reveal() {
@@ -261,9 +282,58 @@ function reveal() {
   if (S.audio && (sess.mode === 'active' || sess.mode === 'cloze')) speak(sess.card.bs);
 }
 
+// --- Getippte Antworten --------------------------------------------------
+
+function typingFor(mode) {
+  return (S.typing !== 'off' && mode === 'cloze') || (S.typing === 'all' && mode === 'active');
+}
+
+const norm = (s) =>
+  s.toLowerCase().replace(/[.,!?;:„“”"'()]/g, '').replace(/\s+/g, ' ').trim();
+
+// Ohne Sonderzeichen: erkennt Antworten, die bis auf č, ć, š, ž, đ stimmen.
+const fold = (s) =>
+  norm(s).replace(/[čć]/g, 'c').replace(/š/g, 's').replace(/ž/g, 'z').replace(/đ|dj/g, 'd');
+
+// Gleichwertige Schreibweisen, die ebenfalls als richtig gelten.
+function variants(target) {
+  const t = norm(target);
+  return [
+    t,
+    t.replace(/\b(tvog|mog|svog|tog)\b/g, '$1a'),
+    t.replace(/\bmom\b/g, 'mome'),
+    t.replace(/\bjavit ću\b/g, 'javiću'),
+  ];
+}
+
+function check() {
+  const typed = document.getElementById('answer').value;
+  if (typed.trim()) {
+    const target = sess.mode === 'cloze' ? sess.card.a : sess.card.bs;
+    sess.typed = typed.trim();
+    if (variants(target).includes(norm(typed))) sess.verdict = 'ok';
+    else if (variants(target).map(fold).includes(fold(typed))) sess.verdict = 'near';
+    else sess.verdict = 'no';
+  }
+  reveal();
+}
+
+function verdictHtml() {
+  if (!sess.verdict) return '';
+  if (sess.verdict === 'ok') return '<p class="verdict ok">Richtig getippt</p>';
+  const yours = `Du hast geschrieben: <span lang="bs">${esc(sess.typed)}</span>`;
+  return sess.verdict === 'near'
+    ? `<p class="verdict near">Fast – nur die Sonderzeichen stimmen nicht. ${yours}</p>`
+    : `<p class="verdict no">Nicht ganz. ${yours}</p>`;
+}
+
 function rate(grade) {
   const card = sess.card;
-  if (!S.cards[card.id]) sess.fresh += 1;
+  if (!S.cards[card.id]) {
+    sess.fresh += 1;
+    newLeft();          // stellt sicher, dass der Zähler zum heutigen Tag gehört
+    S.newToday += 1;
+  }
   S.cards[card.id] = schedule(S.cards[card.id], grade);
   if (grade === 0) sess.again.push({ card, at: sess.done + 3 });
   sess.done += 1;
@@ -424,7 +494,11 @@ function promptHtml(card, mode, revealed) {
 
 function viewHome() {
   const c = counts();
-  const nothing = c.due === 0 && c.fresh === 0;
+  const nothing = c.due === 0 && c.freshToday === 0;
+  const doneText = c.fresh > 0
+    ? `<p>Für heute ist alles erledigt: nichts fällig, und die ${S.newPerDay + S.newBonus} neuen Karten des Tages sind geschafft.</p>
+       <button class="wide secondary" data-act="bonus">10 weitere neue Karten</button>`
+    : '<p>Es gibt keine neuen Karten mehr und nichts ist fällig. Schalte unter „Mehr“ weitere Themen ein oder füge eigene Karten hinzu.</p>';
   const placement = S.placed ? '' : `
     <section class="card accent">
       <h2>Einstufung</h2>
@@ -450,10 +524,11 @@ function viewHome() {
     <section class="card">
       <h2>Wie viel Zeit hast du?</h2>
       ${nothing
-        ? '<p>Für heute ist alles erledigt. Schalte unter „Mehr“ weitere Themen ein oder füge eigene Karten hinzu.</p>'
+        ? doneText
         : `<div class="durations">
             ${[5, 10, 15, 30].map((m) => `<button data-act="start" data-arg="${m}">${m}<small>Min.</small></button>`).join('')}
-          </div>`}
+          </div>
+          <p class="muted hint">Heute: ${c.due} fällig, bis zu ${c.freshToday} neue.</p>`}
     </section>`;
 }
 
@@ -463,10 +538,20 @@ function viewSession() {
   const flagged = !!S.flags[card.id];
   const grades = ['Nochmal', 'Schwer', 'Gut', 'Leicht'];
 
-  const actions = revealed
-    ? `<div class="grades">${grades.map((g, i) =>
-        `<button class="g${i}" data-act="rate" data-arg="${i}">${g}<small>${intervalLabel(schedule(st, i).i)}</small></button>`).join('')}</div>`
-    : '<button class="wide" data-act="reveal">Aufdecken</button>';
+  const typing = !revealed && typingFor(mode);
+  let actions;
+  if (revealed) {
+    actions = `${verdictHtml()}<div class="grades">${grades.map((g, i) =>
+      `<button class="g${i}" data-act="rate" data-arg="${i}">${g}<small>${intervalLabel(schedule(st, i).i)}</small></button>`).join('')}</div>`;
+  } else if (typing) {
+    actions = `
+      <input id="answer" lang="bs" placeholder="${mode === 'cloze' ? 'Fehlende Form tippen' : 'Auf Bosnisch tippen'}"
+        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+      <div class="chars">${['č', 'ć', 'š', 'ž', 'đ'].map((ch) => `<button data-act="char" data-arg="${ch}">${ch}</button>`).join('')}</div>
+      <button class="wide" data-act="check">Prüfen</button>`;
+  } else {
+    actions = '<button class="wide" data-act="reveal">Aufdecken</button>';
+  }
 
   return `
     <div class="sessbar">
@@ -474,7 +559,7 @@ function viewSession() {
       <div class="progress"><i id="bar"></i></div>
       <span id="left"></span>
     </div>
-    <section class="card study">
+    <section class="card study${typing ? ' compact' : ''}">
       <p class="tag">${esc(topicLabel(card))} · ${st ? 'Wiederholung' : 'Neu'}</p>
       ${promptHtml(card, mode, revealed)}
     </section>
@@ -615,6 +700,24 @@ function viewMore() {
       <ul class="checks">${topics}</ul>
     </section>
     <section class="card">
+      <h2>Lerntempo</h2>
+      <ul class="checks">
+        <li>
+          <label for="perday"><span>Neue Karten pro Tag</span></label>
+          <select id="perday">
+            ${[5, 8, 12, 15, 20, 30].map((n) => `<option ${n === S.newPerDay ? 'selected' : ''}>${n}</option>`).join('')}
+          </select>
+        </li>
+        <li>
+          <label for="typing"><span>Antworten tippen</span></label>
+          <select id="typing">
+            ${[['off', 'Nie'], ['cloze', 'Bei Lückensätzen'], ['all', 'Auch ganze Sätze']]
+              .map(([v, t]) => `<option value="${v}" ${v === S.typing ? 'selected' : ''}>${t}</option>`).join('')}
+          </select>
+        </li>
+      </ul>
+    </section>
+    <section class="card">
       <h2>Aussprache</h2>
       <ul class="checks">
         <li>
@@ -681,6 +784,15 @@ const ACTIONS = {
   home: () => go('home'),
   start: (min) => startSession(Number(min)),
   reveal,
+  check,
+  char(ch) {
+    const input = document.getElementById('answer');
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? input.value.length;
+    input.value = input.value.slice(0, start) + ch + input.value.slice(end);
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(start + 1, start + 1);
+  },
   rate: (g) => rate(Number(g)),
   say: () => speak(sess.card.bs),
   quit: finishSession,
@@ -689,6 +801,13 @@ const ACTIONS = {
     const id = sess.card.id;
     if (S.flags[id]) delete S.flags[id];
     else S.flags[id] = true;
+    save();
+    render();
+  },
+
+  bonus() {
+    newLeft();
+    S.newBonus += 10;
     save();
     render();
   },
@@ -763,6 +882,7 @@ const ACTIONS = {
     if (!confirm('Den gesamten Lernfortschritt löschen? Eigene Karten bleiben erhalten.')) return;
     S.cards = {};
     S.prio = {};
+    S.newDay = null;
     S.placed = false;
     S.streak = 0;
     S.lastDay = null;
@@ -788,7 +908,27 @@ document.addEventListener('change', (event) => {
   } else if (el.id === 'audio') {
     S.audio = el.checked;
     save();
+  } else if (el.id === 'perday') {
+    S.newPerDay = Number(el.value);
+    save();
+  } else if (el.id === 'typing') {
+    S.typing = el.value;
+    save();
   }
+});
+
+// Enter im Antwortfeld prüft die Eingabe.
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && event.target.id === 'answer') {
+    event.preventDefault();
+    check();
+  }
+});
+
+// Die Sonderzeichen-Tasten sollen dem Antwortfeld nicht den Fokus nehmen,
+// sonst klappt die Tastatur zu.
+document.addEventListener('mousedown', (event) => {
+  if (event.target.closest('.chars')) event.preventDefault();
 });
 
 if ('speechSynthesis' in window && speechSynthesis.addEventListener) {

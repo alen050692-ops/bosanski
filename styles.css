@@ -213,6 +213,30 @@ mark { background: var(--mark); color: inherit; border-radius: 6px; padding: 0 .
 .grades .g2 { border-bottom: 3px solid var(--good); }
 .grades .g3 { border-bottom: 3px solid var(--accent); }
 
+/* Tippen: kleinere Karte, damit Eingabefeld und Tastatur Platz haben */
+.study.compact { min-height: 0; padding-top: .9rem; padding-bottom: .9rem; }
+.study.compact .tag { margin-bottom: .6rem; }
+.study.compact .ask { margin-top: 0; }
+.study.compact > :last-child { margin-bottom: 0; }
+
+#answer { font-size: 1.2rem; background: var(--card); margin-bottom: .5rem; }
+
+.chars { display: grid; grid-template-columns: repeat(5, 1fr); gap: .4rem; margin-bottom: .5rem; }
+.chars button {
+  min-height: 42px;
+  padding: 0;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-size: 1.15rem;
+}
+
+.verdict { padding: .6rem .9rem; border-radius: 12px; border: 1px solid var(--line); font-size: .95rem; }
+.verdict.ok { color: var(--good); }
+.verdict.near { color: var(--warn); }
+.verdict.no { color: var(--bad); }
+.verdict span { font-weight: 650; }
+
 .minor { display: flex; justify-content: space-between; margin-top: .5rem; }
 
 /* Listen und Formulare */
@@ -253,6 +277,18 @@ input:not([type="checkbox"]), textarea {
 }
 
 textarea { resize: vertical; }
+
+select {
+  min-height: 40px;
+  padding: .3rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.hint { margin: .75rem 0 0; text-align: center; }
 .row + textarea { margin-top: .6rem; }
 
 /* Navigation */
