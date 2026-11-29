@@ -88,13 +88,36 @@ const DEFAULTS = {
   newDay: null,   // Tag, für den newToday und newBonus gelten
   newToday: 0,
   newBonus: 0,
+
+  // Spielelemente
+  xp: 0,
+  goal: 150,      // Tagesziel in XP
+  days: {},       // Tag -> XP an diesem Tag (letzte 60 Tage)
+  badges: {},     // Abzeichen-ID -> Tag, an dem es verdient wurde
+  stats: { answers: 0, typedOk: 0, bestCombo: 0, sessions: 0, goalDays: 0, longSession: false },
+  gameInit: false,
 };
+
+// Ergänzt fehlende Felder, auch in Sicherungen aus älteren Versionen.
+function normalize(data) {
+  const s = Object.assign(structuredClone(DEFAULTS), data);
+  s.stats = Object.assign(structuredClone(DEFAULTS.stats), data.stats);
+  if (!s.gameInit) {
+    // Wer schon vor den Spielelementen gelernt hat, bekommt die bisherigen
+    // Antworten als Startguthaben angerechnet.
+    const reviews = Object.values(s.cards).reduce((sum, st) => sum + (st.r || 0), 0);
+    s.xp = 10 * reviews;
+    s.stats.answers = reviews;
+    s.gameInit = true;
+  }
+  return s;
+}
 
 function loadState() {
   try {
-    return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}'));
+    return normalize(JSON.parse(localStorage.getItem(KEY) || '{}'));
   } catch {
-    return Object.assign({}, DEFAULTS);
+    return normalize({});
   }
 }
 
@@ -190,6 +213,104 @@ function touchStreak() {
   S.lastDay = t;
 }
 
+// --- Spielelemente -------------------------------------------------------
+
+const LEVEL_TITLES = [
+  [1, 'Početnik', 'Anfänger'],
+  [3, 'Učenik', 'Schüler'],
+  [5, 'Komšija', 'Nachbar'],
+  [8, 'Rođak', 'Verwandter'],
+  [12, 'Domaćin', 'Gastgeber'],
+  [16, 'Majstor', 'Meister'],
+  [20, 'Profesor', 'Professor'],
+  [25, 'Gazda', 'Chef'],
+];
+
+// Level n beginnt bei 50·n·(n−1) XP: 0, 100, 300, 600, 1000, 1500, …
+const levelStart = (n) => 50 * n * (n - 1);
+
+function levelInfo(xp) {
+  let n = 1;
+  while (levelStart(n + 1) <= xp) n += 1;
+  const [, title, de] = LEVEL_TITLES.filter(([from]) => from <= n).pop();
+  return { n, title, de, into: xp - levelStart(n), span: levelStart(n + 1) - levelStart(n) };
+}
+
+const dayXp = (d = today()) => S.days[d] || 0;
+const sureCount = () => Object.values(S.cards).filter((st) => st.i >= 14).length;
+
+function addXp(n) {
+  const t = today();
+  S.xp += n;
+  S.days[t] = dayXp(t) + n;
+  Object.keys(S.days).forEach((k) => { if (Number(k) < t - 60) delete S.days[k]; });
+}
+
+// Punkte pro Antwort: Bewertung, neue Karte, richtig getippt, Serienbonus.
+function xpFor(grade, isNew) {
+  let xp = [2, 6, 10, 12][grade];
+  if (isNew) xp += 3;
+  if (sess.verdict === 'ok') xp += 5;
+  else if (sess.verdict === 'near') xp += 2;
+  if (grade >= 2) xp += Math.min(sess.combo, 10);
+  return xp;
+}
+
+// [ID, Name, Bedingung als Text, Prüfung]
+const BADGES = [
+  ['start', 'Prvi korak', 'Erste Lerneinheit abgeschlossen', (s) => s.sessions >= 1],
+  ['streak3', 'Tri dana', '3 Tage in Folge gelernt', () => S.streak >= 3],
+  ['streak7', 'Sedmica', '7 Tage in Folge gelernt', () => S.streak >= 7],
+  ['streak30', 'Mjesec dana', '30 Tage in Folge gelernt', () => S.streak >= 30],
+  ['goal7', 'Cilj', 'Tagesziel an 7 Tagen erreicht', (s) => s.goalDays >= 7],
+  ['goal30', 'Disciplina', 'Tagesziel an 30 Tagen erreicht', (s) => s.goalDays >= 30],
+  ['ans100', 'Stotka', '100 Karten beantwortet', (s) => s.answers >= 100],
+  ['ans1000', 'Hiljadu', '1000 Karten beantwortet', (s) => s.answers >= 1000],
+  ['combo10', 'Niz', '10 richtige Antworten in Folge', (s) => s.bestCombo >= 10],
+  ['combo30', 'Bez greške', '30 richtige Antworten in Folge', (s) => s.bestCombo >= 30],
+  ['typed50', 'Pisar', '50 Antworten richtig getippt', (s) => s.typedOk >= 50],
+  ['sure100', 'Temelj', '100 Karten sicher', () => sureCount() >= 100],
+  ['verbs', 'Glagoli', 'Alle Verbpaare angefangen', () => VERBS.every((v) => S.cards[v[0]])],
+  ['own10', 'Sakupljač', '10 eigene Karten angelegt', () => S.custom.length >= 10],
+  ['marathon', 'Maraton', '30 Minuten am Stück gelernt', (s) => s.longSession],
+  ['level10', 'Deseti nivo', 'Level 10 erreicht', () => levelInfo(S.xp).n >= 10],
+];
+
+function checkBadges() {
+  const earned = [];
+  BADGES.forEach(([id, , , test]) => {
+    if (!S.badges[id] && test(S.stats)) {
+      S.badges[id] = today();
+      earned.push(id);
+    }
+  });
+  if (sess && view === 'session') sess.newBadges.push(...earned);
+  return earned;
+}
+
+function badgeHtml([id, name, text]) {
+  const day = S.badges[id];
+  const when = day ? new Date(day * 864e5).toLocaleDateString('de-DE', { timeZone: 'UTC', day: 'numeric', month: 'short' }) : '';
+  return `
+    <li class="badge ${day ? 'on' : ''}">
+      <i aria-hidden="true">${esc(name.charAt(0))}</i>
+      <div><strong lang="bs">${esc(name)}</strong><span>${esc(text)}</span>${day ? `<small>${when}</small>` : ''}</div>
+    </li>`;
+}
+
+const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+
+function weekHtml() {
+  const t = today();
+  let out = '';
+  for (let d = t - 6; d <= t; d++) {
+    const xp = dayXp(d);
+    const cls = xp >= S.goal ? 'met' : xp > 0 ? 'act' : '';
+    out += `<div class="day ${cls} ${d === t ? 'today' : ''}"><i></i><span>${WEEKDAYS[new Date(d * 864e5).getUTCDay()]}</span></div>`;
+  }
+  return `<div class="week">${out}</div>`;
+}
+
 // --- Sprachausgabe -------------------------------------------------------
 // iOS hat keine bosnische Stimme; die kroatische (hr-HR) ist der Ersatz.
 
@@ -231,6 +352,13 @@ function startSession(minutes) {
     newV: 0,
     newC: 0,
     sinceNew: 0,
+    combo: 0,
+    bestCombo: 0,
+    xp: 0,
+    lastXp: 0,
+    newBadges: [],
+    levelBefore: levelInfo(S.xp).n,
+    goalHit: false,
     card: null,
     mode: null,
     revealed: false,
@@ -284,6 +412,7 @@ function nextCard() {
   sess.verdict = null;
   sess.seen.add(card.id);
   render();
+  sess.lastXp = 0;   // die „+XP“-Anzeige erscheint nur einmal, direkt nach der Bewertung
   if (S.audio && ['intro', 'listen', 'verbIntro'].includes(sess.mode)) speak(card.bs);
   const input = document.getElementById('answer');
   if (input) input.focus({ preventScroll: true });
@@ -365,8 +494,26 @@ function rate(grade) {
     sess.steps.add(card.id);
     queueAgain(card, 4);
   }
+
+  // Punkte, Serie, Tagesziel
+  const goalBefore = dayXp() >= S.goal;
+  sess.combo = grade >= 2 && sess.verdict !== 'no' ? sess.combo + 1 : 0;
+  sess.bestCombo = Math.max(sess.bestCombo, sess.combo);
+  S.stats.bestCombo = Math.max(S.stats.bestCombo, sess.combo);
+  S.stats.answers += 1;
+  if (sess.verdict === 'ok') S.stats.typedOk += 1;
+  const xp = xpFor(grade, isNew);
+  addXp(xp);
+  sess.xp += xp;
+  sess.lastXp = xp;
+  if (!goalBefore && dayXp() >= S.goal) {
+    S.stats.goalDays += 1;
+    sess.goalHit = true;
+  }
+
   sess.done += 1;
   touchStreak();
+  checkBadges();
   save();
   nextCard();
 }
@@ -375,6 +522,10 @@ function finishSession() {
   clearInterval(sess.timer);
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   sess.elapsed = Date.now() - sess.start;
+  if (sess.done > 0) S.stats.sessions += 1;
+  if (sess.elapsed >= 29.5 * 60000) S.stats.longSession = true;
+  checkBadges();
+  save();
   view = 'summary';
   render();
 }
@@ -562,17 +713,31 @@ function viewHome() {
       </div>
     </section>`;
 
+  const lv = levelInfo(S.xp);
+  const todayXp = dayXp();
+  const goalPct = Math.min(100, Math.round((todayXp / S.goal) * 100));
+  const earned = BADGES.filter(([id]) => S.badges[id]);
+  const latest = earned.slice().sort((a, b) => S.badges[b[0]] - S.badges[a[0]]).slice(0, 3);
+
   return `
     <header>
       <p class="eyebrow">Bosanski</p>
       <h1>Zdravo!</h1>
     </header>
     ${placement}
-    <section class="stats">
-      <div><strong>${c.due}</strong><span>Fällig</span></div>
-      <div><strong>${c.fresh}</strong><span>Neu</span></div>
-      <div><strong>${c.learned}</strong><span>Gelernt</span></div>
-      <div><strong>${c.streak}</strong><span>${c.streak === 1 ? 'Tag' : 'Tage'} in Folge</span></div>
+    <section class="card level">
+      <div class="lvl-top">
+        <div class="ring ${todayXp >= S.goal ? 'done' : ''}" style="--p:${goalPct}">
+          <span><strong>${todayXp}</strong><small>/ ${S.goal} XP</small></span>
+        </div>
+        <div class="lvl-info">
+          <p class="lvl-name">Level ${lv.n} · <span lang="bs">${lv.title}</span></p>
+          <p class="muted">${lv.de} · ${S.xp} XP</p>
+          <div class="xpbar"><i style="width:${(lv.into / lv.span) * 100}%"></i></div>
+          <p class="muted small">Noch ${lv.span - lv.into} XP bis Level ${lv.n + 1}</p>
+        </div>
+      </div>
+      ${weekHtml()}
     </section>
     <section class="card">
       <h2>Wie viel Zeit hast du?</h2>
@@ -582,7 +747,39 @@ function viewHome() {
             ${[5, 10, 15, 30].map((m) => `<button data-act="start" data-arg="${m}">${m}<small>Min.</small></button>`).join('')}
           </div>
           <p class="muted hint">Heute: ${c.due} fällig, bis zu ${c.freshToday} neue.</p>`}
+    </section>
+    <section class="stats">
+      <div><strong>${c.due}</strong><span>Fällig</span></div>
+      <div><strong>${c.fresh}</strong><span>Neu</span></div>
+      <div><strong>${c.learned}</strong><span>Gelernt</span></div>
+      <div><strong>${c.streak}</strong><span>${c.streak === 1 ? 'Tag' : 'Tage'} in Folge</span></div>
+    </section>
+    <section class="card">
+      <h2>Abzeichen · ${earned.length} von ${BADGES.length}</h2>
+      ${latest.length
+        ? `<ul class="badges">${latest.map(badgeHtml).join('')}</ul>`
+        : '<p class="muted">Noch keine. Das erste gibt es nach deiner ersten Lerneinheit.</p>'}
+      <button class="wide secondary" data-act="go" data-arg="badges">Alle Abzeichen</button>
     </section>`;
+}
+
+function viewBadges() {
+  const earned = BADGES.filter(([id]) => S.badges[id]);
+  const open = BADGES.filter(([id]) => !S.badges[id]);
+  return `
+    <header>
+      <p class="eyebrow">Erfolge</p>
+      <h1>Abzeichen</h1>
+    </header>
+    <section class="card">
+      <h2>Verdient · ${earned.length}</h2>
+      ${earned.length ? `<ul class="badges">${earned.map(badgeHtml).join('')}</ul>` : '<p class="muted">Noch keine.</p>'}
+    </section>
+    <section class="card">
+      <h2>Noch offen · ${open.length}</h2>
+      <ul class="badges">${open.map(badgeHtml).join('')}</ul>
+    </section>
+    <button class="wide secondary" data-act="home">Zurück</button>`;
 }
 
 function viewSession() {
@@ -611,8 +808,10 @@ function viewSession() {
     <div class="sessbar">
       <button class="link" data-act="quit">Beenden</button>
       <div class="progress"><i id="bar"></i></div>
+      ${sess.combo >= 3 ? `<span class="pill">Serie ${sess.combo}</span>` : ''}
       <span id="left"></span>
     </div>
+    ${sess.lastXp ? `<div class="gain" aria-live="polite">+${sess.lastXp} XP</div>` : ''}
     <section class="card study${typing ? ' compact' : ''}">
       <p class="tag">${esc(topicLabel(card))} · ${st ? 'Wiederholung' : 'Neu'}</p>
       ${promptHtml(card, mode, revealed)}
@@ -625,8 +824,14 @@ function viewSession() {
 }
 
 function viewSummary() {
-  const min = Math.max(1, Math.round(sess.elapsed / 60000));
   const c = counts();
+  const lv = levelInfo(S.xp);
+  const todayXp = dayXp();
+  const goalText = todayXp >= S.goal
+    ? (sess.goalHit ? 'Tagesziel geschafft!' : 'Das Tagesziel hattest du heute schon erreicht.')
+    : `Noch ${S.goal - todayXp} XP bis zum Tagesziel.`;
+  const fresh = BADGES.filter(([id]) => sess.newBadges.includes(id));
+
   return `
     <header>
       <p class="eyebrow">Geschafft</p>
@@ -634,10 +839,26 @@ function viewSummary() {
     </header>
     <section class="stats">
       <div><strong>${sess.done}</strong><span>Karten</span></div>
-      <div><strong>${sess.fresh}</strong><span>davon neu</span></div>
-      <div><strong>${min}</strong><span>Min.</span></div>
+      <div><strong>+${sess.xp}</strong><span>XP</span></div>
+      <div><strong>${sess.bestCombo}</strong><span>Beste Serie</span></div>
       <div><strong>${c.streak}</strong><span>${c.streak === 1 ? 'Tag' : 'Tage'} in Folge</span></div>
     </section>
+    ${lv.n > sess.levelBefore ? `
+      <section class="card accent celebrate">
+        <p class="eyebrow">Aufgestiegen</p>
+        <p class="lvl-name">Level ${lv.n} · <span lang="bs">${lv.title}</span></p>
+        <p class="muted">${lv.de}</p>
+      </section>` : ''}
+    <section class="card">
+      <h2>Tagesziel</h2>
+      <div class="xpbar"><i style="width:${Math.min(100, (todayXp / S.goal) * 100)}%"></i></div>
+      <p class="goal-text">${todayXp} von ${S.goal} XP. ${goalText}</p>
+    </section>
+    ${fresh.length ? `
+      <section class="card accent">
+        <h2>Neue Abzeichen</h2>
+        <ul class="badges">${fresh.map(badgeHtml).join('')}</ul>
+      </section>` : ''}
     <section class="card">
       <p>${c.due > 0 ? `Heute sind noch ${c.due} Karten fällig.` : 'Für heute sind alle Wiederholungen erledigt.'}</p>
       <button class="wide" data-act="home">Fertig</button>
@@ -842,6 +1063,12 @@ function viewMore() {
           </select>
         </li>
         <li>
+          <label for="goal"><span>Tagesziel</span></label>
+          <select id="goal">
+            ${[50, 100, 150, 250, 400].map((n) => `<option value="${n}" ${n === S.goal ? 'selected' : ''}>${n} XP</option>`).join('')}
+          </select>
+        </li>
+        <li>
           <label for="typing"><span>Antworten tippen</span></label>
           <select id="typing">
             ${[['off', 'Nie'], ['cloze', 'Bei Lückensätzen'], ['all', 'Auch ganze Sätze']]
@@ -893,6 +1120,7 @@ const VIEWS = {
   placeResult: viewPlaceResult,
   add: viewAdd,
   words: viewWords,
+  badges: viewBadges,
   more: viewMore,
 };
 
@@ -1006,7 +1234,7 @@ const ACTIONS = {
       const data = JSON.parse(document.getElementById('in-backup').value);
       if (!data || typeof data.cards !== 'object' || !Array.isArray(data.custom)) throw new Error('format');
       if (!confirm('Den jetzigen Fortschritt durch die Sicherung ersetzen?')) return;
-      S = Object.assign({}, DEFAULTS, data);
+      S = normalize(data);
       save();
       notice = 'Sicherung eingespielt.';
     } catch {
@@ -1015,7 +1243,11 @@ const ACTIONS = {
     render();
   },
   reset() {
-    if (!confirm('Den gesamten Lernfortschritt löschen? Eigene Karten bleiben erhalten.')) return;
+    if (!confirm('Den gesamten Lernfortschritt löschen, auch XP und Abzeichen? Eigene Karten bleiben erhalten.')) return;
+    S.xp = 0;
+    S.days = {};
+    S.badges = {};
+    S.stats = structuredClone(DEFAULTS.stats);
     S.cards = {};
     S.prio = {};
     S.newDay = null;
@@ -1049,6 +1281,9 @@ document.addEventListener('change', (event) => {
     save();
   } else if (el.id === 'typing') {
     S.typing = el.value;
+    save();
+  } else if (el.id === 'goal') {
+    S.goal = Number(el.value);
     save();
   } else if (el.id === 'word-status') {
     wordStatus = el.value;

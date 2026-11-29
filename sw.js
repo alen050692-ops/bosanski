@@ -3,7 +3,7 @@
 // Version holen. Ein Update ist damit beim übernächsten Öffnen sichtbar,
 // dafür startet die App auch bei schlechtem Netz ohne Wartezeit.
 
-const CACHE = 'bosanski-v6';
+const CACHE = 'bosanski-v7';
 const FILES = [
   './',
   'index.html',
